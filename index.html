@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#132330">
+<title>Garaż 3D: budowa motocykla</title>
+<meta name="claude:search" content="Interaktywny tracker budowy motocykla na modelu 3D. Stukasz w część, ustawiasz jej status, koszt i notatkę, a model i pasek postępu się aktualizują.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#dfe5ea;--panel:#fff;--ink:#14222e;--mute:#5b6b78;--line:#c3ced7;--s0:#8b9aa8;--s1:#d98a00;--s2:#2673c9;--s3:#23885a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#132330;--panel:#1b3040;--ink:#e8f0f5;--mute:#9db1c0;--line:#34506450;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#132330;--panel:#1b3040;--ink:#e8f0f5;--mute:#9db1c0;--line:#34506450;color-scheme:dark}
+*{box-sizing:border-box}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.4 Barlow,system-ui,sans-serif}
+header{padding:10px 14px 0}
+h1{margin:0;font:600 24px "Barlow Condensed",Barlow,sans-serif}
+#sum{color:var(--mute)}
+#bar{display:flex;height:6px;margin-top:6px;background:var(--line);border-radius:3px;overflow:hidden}
+#view{flex:1;min-height:200px;position:relative;touch-action:none}
+canvas{display:block;position:absolute;inset:0}
+#sheet{background:var(--panel);border-radius:16px 16px 0 0;padding:10px 14px 14px;max-height:52%;overflow:auto}
+#chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
+button,input,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+#chips button{white-space:nowrap}
+#chips button[aria-pressed="true"]{border-color:var(--ink);border-width:2px}
+i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+h2{margin:4px 0 8px;font:600 20px "Barlow Condensed",Barlow,sans-serif}
+#st{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#st button[aria-pressed="true"]{color:#fff;border-color:transparent}
+label{display:block;margin-top:8px;color:var(--mute)}
+input,textarea{width:100%;color:var(--ink);font-size:16px}
+#note{color:var(--mute);font-size:13px;margin:8px 0 0}
+</style>
+</head>
+<body>
+<header><h1>Garaż 3D</h1><div id="sum" aria-live="polite"></div><div id="bar"></div></header>
+<div id="view" aria-label="Model 3D motocykla. Przeciągnij, aby obrócić, stuknij część."></div>
+<div id="sheet">
+<div id="chips"></div>
+<h2 id="name">Stuknij część na modelu</h2>
+<div id="edit" hidden>
+<div id="st"></div>
+<label>Koszt (zł)<input id="cost" type="number" min="0" inputmode="decimal"></label>
+<label>Notatka (dostawca, moment dokręcania)<textarea id="memo" rows="2"></textarea></label>
+</div>
+<p id="note">Wczytuję zapis…</p>
+</div>
+<script src="three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const S=["Brakuje","Zamówiona","Mam","Zamontowana"],C=["#8b9aa8","#d98a00","#2673c9","#23885a"];
+const P={frame:"Rama",engine:"Silnik",tank:"Zbiornik paliwa",seat:"Siedzenie",fwheel:"Koło przednie",rwheel:"Koło tylne",fork:"Widelec przedni",bars:"Kierownica",lamp:"Reflektor",exhaust:"Wydech",swing:"Wahacz",shock:"Amortyzator tylny",chain:"Napęd łańcuchowy",ffender:"Błotnik przedni"};
+let data={},sel=null,save=()=>{};
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(35,1,.1,100);
+const R=new THREE.WebGLRenderer({antialias:true,alpha:true});R.setPixelRatio(Math.min(devicePixelRatio,2));$("view").appendChild(R.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x445566,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.6);sun.position.set(3,5,4);scene.add(sun);
+const grid=new THREE.GridHelper(8,16,0x7d93a5,0x7d93a5);grid.material.opacity=.3;grid.material.transparent=true;grid.position.y=-.82;scene.add(grid);
+const G={};for(const k in P){G[k]=new THREE.Group();G[k].userData.id=k;scene.add(G[k])}
+const V=(x,y,z=0)=>new THREE.Vector3(x,y,z);
+function add(k,geo,pos){const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({metalness:.3,roughness:.5}));if(pos)m.position.copy(pos);G[k].add(m);return m}
+function tube(k,a,b,r=.045){const d=b.clone().sub(a),m=add(k,new THREE.CylinderGeometry(r,r,d.length(),12),a.clone().add(b).multiplyScalar(.5));m.quaternion.setFromUnitVectors(V(0,1),d.normalize())}
+const box=(k,w,h,d,x,y,z=0,rz=0)=>{add(k,new THREE.BoxGeometry(w,h,d),V(x,y,z)).rotation.z=rz};
+for(const [k,x] of [["fwheel",1.25],["rwheel",-1.25]]){add(k,new THREE.TorusGeometry(.55,.14,14,40),V(x,-.13));tube(k,V(x,-.13,-.13),V(x,-.13,.13),.12);for(let i=0;i<6;i++){const a=i*Math.PI/3;tube(k,V(x,-.13),V(x+Math.cos(a)*.45,-.13+Math.sin(a)*.45),.025)}}
+for(const z of[-.2,.2]){tube("fork",V(1.25,-.13,z),V(.72,.95,z),.055);tube("swing",V(-1.25,-.13,z),V(-.35,.02,z),.055)}
+const head=V(.72,.85),piv=V(-.35,.02),tail=V(-1.05,.6),low=V(.45,-.2);
+for(const [a,b] of[[head,V(-.35,.55)],[head,low],[low,piv],[piv,V(-.35,.55)],[V(-.35,.55),tail],[piv,tail]])tube("frame",a,b);
+box("engine",.6,.4,.36,.05,.03);for(let i=0;i<4;i++)box("engine",.36,.05,.42,.13,.27+i*.08,0,-.15);
+const t=add("tank",new THREE.SphereGeometry(.34,24,16),V(.22,.78));t.scale.set(1.35,.7,.85);
+box("seat",.72,.13,.3,-.55,.7,0,.04);
+tube("bars",V(.66,1.08,-.48),V(.66,1.08,.48),.035);tube("bars",V(.72,.9),V(.66,1.08),.04);
+add("lamp",new THREE.SphereGeometry(.16,20,14),V(.95,.82));
+tube("exhaust",V(.35,.05,.24),V(.3,-.35,.28),.06);tube("exhaust",V(.3,-.35,.28),V(-1.4,-.2,.34),.08);
+tube("shock",V(-.9,.55,.24),V(-1.05,0,.24),.075);
+for(const y of[.06,-.26])tube("chain",V(-1.25,y-.03,-.24),V(-.2,y,-.24),.022);
+tube("chain",V(-1.25,-.13,-.27),V(-1.25,-.13,-.21),.22);
+const f=add("ffender",new THREE.TorusGeometry(.76,.05,8,24,1.5),V(1.25,-.13));f.rotation.z=.8;f.scale.z=3;
+
+let yaw=.45,pitch=.2,dist=6;
+function draw(){const r=Math.max(dist,dist*.95/cam.aspect);cam.position.set(Math.sin(yaw)*Math.cos(pitch)*r,Math.sin(pitch)*r+.2,Math.cos(yaw)*Math.cos(pitch)*r);cam.lookAt(0,.2,0);R.render(scene,cam)}
+new ResizeObserver(()=>{const w=$("view").clientWidth,h=$("view").clientHeight;R.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();draw()}).observe($("view"));
+const pts=new Map();let moved=0,gap=0;const el=R.domElement;
+el.onpointerdown=e=>{if(!pts.size)moved=0;pts.set(e.pointerId,[e.clientX,e.clientY]);el.setPointerCapture(e.pointerId);gap=0};
+el.onpointermove=e=>{const p=pts.get(e.pointerId);if(!p)return;const dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+if(pts.size===2){const [a,b]=[...pts.values()],g=Math.hypot(a[0]-b[0],a[1]-b[1]);if(gap)dist=Math.min(10,Math.max(3,dist*gap/g));gap=g;moved=99}else{yaw-=dx*.008;pitch=Math.min(1.3,Math.max(-.2,pitch+dy*.006))}draw()};
+el.onpointerup=e=>{pts.delete(e.pointerId);if(moved<8&&!pts.size){const b=el.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-b.left)/b.width*2-1,y:-(e.clientY-b.top)/b.height*2+1},cam);const h=ray.intersectObjects(Object.values(G),true)[0];if(h)pick(h.object.parent.userData.id)}};
+el.onpointercancel=e=>pts.delete(e.pointerId);
+el.onwheel=e=>{e.preventDefault();dist=Math.min(10,Math.max(3,dist+e.deltaY*.005));draw()};
+
+const get=k=>Object.assign({s:0,cost:"",memo:""},data[k]);
+function render(){
+let n=[0,0,0,0],sum=0;
+for(const k in P){const d=get(k),s=C[d.s]?d.s:0;n[s]++;sum+=+d.cost||0;
+G[k].children.forEach(m=>{const M=m.material;M.color.set(C[s]);M.transparent=s===0;M.opacity=s===0?.35:1;M.depthWrite=s!==0;M.emissive.set(k===sel?"#d1366b":"#000000")})}
+$("sum").textContent=`Zamontowane ${n[3]} z ${Object.keys(P).length}. Koszty: ${sum.toLocaleString("pl-PL")} zł`;
+$("bar").innerHTML=[3,2,1].map(i=>`<span style="width:${n[i]/14*100}%;background:${C[i]}"></span>`).join("");
+$("chips").querySelectorAll("button").forEach(b=>{const k=b.dataset.k;b.firstChild.style.background=C[get(k).s]||C[0];b.setAttribute("aria-pressed",k===sel)});
+if(sel){const d=get(sel);$("name").textContent=P[sel];$("edit").hidden=false;
+[...$("st").children].forEach((b,i)=>{b.setAttribute("aria-pressed",i===d.s);b.style.background=i===d.s?C[i]:""});
+for(const id of["cost","memo"])if(document.activeElement!==$(id))$(id).value=d[id]}
+draw()}
+function pick(k){if(document.activeElement)document.activeElement.blur();sel=k;render()}
+function change(p){const k=sel;data[k]=Object.assign(get(k),p);render();save(k)}
+for(const k in P){const b=document.createElement("button");b.dataset.k=k;b.innerHTML="<i></i>";b.append(P[k]);b.onclick=()=>pick(k);$("chips").appendChild(b)}
+S.forEach((s,i)=>{const b=document.createElement("button");b.textContent=s;b.onclick=()=>change({s:i});$("st").appendChild(b)});
+$("cost").onchange=e=>change({cost:e.target.value});
+$("memo").onchange=e=>change({memo:e.target.value});
+render();
+
+try{data=JSON.parse(localStorage.getItem("garaz"))||{}}catch(e){}
+save=()=>{try{localStorage.setItem("garaz",JSON.stringify(data));$("note").textContent="Zapisano."}catch(e){$("note").textContent="Nie udało się zapisać zmian."}};
+$("note").textContent="Zmiany zapisują się w tym telefonie.";render();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
