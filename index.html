@@ -46,6 +46,7 @@ input,textarea{width:100%;font-size:16px}
 <div id="view" aria-label="Model 3D motocykla. Przeciągnij, aby obrócić, stuknij część."><div id="load">Przygotowuję…</div></div>
 <div id="sheet">
 <div class="row"><button id="bList">Lista części</button><button id="bHide" hidden>Ukryj część</button><button id="bShow">Pokaż wszystkie</button></div>
+<div class="row" style="margin-top:6px"><button id="rX">Obróć X</button><button id="rY">Obróć Y</button><button id="rZ">Obróć Z</button><button id="rR">Reset</button></div>
 <h2 id="name">Stuknij część na modelu</h2>
 <div id="edit" hidden>
 <label>Nazwa części<input id="alias" autocomplete="off"></label>
@@ -74,6 +75,11 @@ scene.environment=new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(),.0
 const sun=new THREE.DirectionalLight(0xffffff,1);sun.position.set(3,5,4);scene.add(sun);
 const grid=new THREE.GridHelper(8,16,0x7d93a5,0x7d93a5);grid.material.opacity=.3;grid.material.transparent=true;scene.add(grid);
 const ghost=[.18,.55,.55].map((o,i)=>new THREE.MeshStandardMaterial({color:C[i],transparent:true,opacity:o,roughness:.9,metalness:0,depthWrite:false}));
+const pivot=new THREE.Group();scene.add(pivot);let qa=[0,0,0,1];try{qa=JSON.parse(localStorage.getItem("garaz_q"))||qa}catch(e){}
+function orient(){if(!root)return;pivot.scale.setScalar(1);pivot.position.set(0,0,0);pivot.quaternion.fromArray(qa);pivot.updateMatrixWorld(true);
+const box=new THREE.Box3().setFromObject(pivot),size=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3()),k=3.8/Math.max(size.x,size.y,size.z);
+pivot.scale.setScalar(k);pivot.position.copy(c).multiplyScalar(-k);pivot.updateMatrixWorld(true);grid.position.y=(box.min.y-c.y)*k-.01;mark();draw()}
+function turn(ax){const q=new THREE.Quaternion().setFromAxisAngle(ax,Math.PI/2),cur=new THREE.Quaternion().fromArray(qa).premultiply(q);qa=cur.toArray();try{localStorage.setItem("garaz_q",JSON.stringify(qa))}catch(e){}orient()}
 let yaw=.6,pitch=.15,dist=6,root=null,hb=null;
 function draw(){const r=Math.max(dist,dist*.95/cam.aspect);cam.position.set(Math.sin(yaw)*Math.cos(pitch)*r,Math.sin(pitch)*r,Math.cos(yaw)*Math.cos(pitch)*r);cam.lookAt(0,0,0);R.render(scene,cam)}
 new ResizeObserver(()=>{const w=$("view").clientWidth,h=$("view").clientHeight;R.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();draw()}).observe($("view"));
@@ -105,6 +111,8 @@ function fillList(){const q=$("q").value.trim().toLowerCase();
 $("items").innerHTML="";for(const k of order){const t=label(k);if(q&&!t.toLowerCase().includes(q))continue;
 const b=document.createElement("button");b.innerHTML="<i></i>";b.firstChild.style.background=C[get(k).s];b.append(t);b.onclick=()=>{$("list").hidden=true;pick(k)};$("items").appendChild(b)}}
 $("bList").onclick=()=>{if(!M)return;$("q").value="";fillList();$("list").hidden=false};
+$("rX").onclick=()=>turn(new THREE.Vector3(1,0,0));$("rY").onclick=()=>turn(new THREE.Vector3(0,1,0));$("rZ").onclick=()=>turn(new THREE.Vector3(0,0,1));
+$("rR").onclick=()=>{qa=[0,0,0,1];try{localStorage.removeItem("garaz_q")}catch(e){}orient()};
 $("bClose").onclick=()=>$("list").hidden=true;$("q").oninput=fillList;
 
 const pts=new Map();let moved=0,gap=0;const el=R.domElement;
@@ -121,10 +129,7 @@ for(const c of m.chunks){const r=await fetch(c);if(!r.ok)throw new Error("Brak p
 for(;;){const {done,value}=await rd.read();if(done)break;out.set(value,o);o+=value.length;$("load").textContent="Pobieram model "+Math.round(o/m.size*100)+"%"}}
 return out.buffer}
 function build(gltf){
-root=gltf.scene;scene.add(root);root.updateMatrixWorld(true);
-const box=new THREE.Box3().setFromObject(root),size=box.getSize(new THREE.Vector3()),c=box.getCenter(new THREE.Vector3());
-const k=3.8/Math.max(size.x,size.y,size.z);root.scale.setScalar(k);root.position.copy(c).multiplyScalar(-k);root.updateMatrixWorld(true);
-grid.position.y=(box.min.y-c.y)*k-.01;dist=6;
+root=gltf.scene;pivot.add(root);dist=6;orient();
 const raw=new Map();for(const n of M.parts){raw.set(n,n);raw.set(n.replace(/\s/g,"_").replace(/[\[\]\.:\/]/g,""),n)}
 root.traverse(o=>{if(!o.isMesh)return;let p=o,id=null;
 while(p){id=raw.get(p.userData&&p.userData.name)||raw.get(p.name);if(id)break;p=p.parent}
